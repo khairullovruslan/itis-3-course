@@ -1,0 +1,19 @@
+jar.enabled = false
+
+dependencies {
+    implementation project(':api')
+    implementation 'ru.itis.khairullovruslan:service-discovery-starter:0.0.1-SNAPSHOT'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+compileJava {
+    options.compilerArgs = [
+            '-Amapstruct.unmappedTargetPolicy=ignore',
+            '-parameters'
+    ]
+}

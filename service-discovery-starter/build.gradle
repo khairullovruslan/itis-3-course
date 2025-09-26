@@ -1,0 +1,50 @@
+plugins {
+    id 'org.springframework.boot' version "${springVersion}" apply true
+    id "io.spring.dependency-management" version "${springDependencyManagement}"
+    id 'java'
+    id 'maven-publish'
+
+}
+
+repositories {
+    mavenCentral()
+    mavenLocal()
+}
+
+dependencyManagement {
+    imports {
+        mavenBom "org.springframework.boot:spring-boot-dependencies:${springVersion}"
+    }
+}
+
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter'
+    implementation 'org.springframework.boot:spring-boot-starter-webflux'
+    implementation 'ru.itis.khairullovruslan:service-discovery-api:0.0.1-SNAPSHOT'
+
+    implementation "org.projectlombok:lombok:${lombokVersion}"
+    annotationProcessor "org.projectlombok:lombok:${lombokVersion}"
+    annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
+
+
+}
+
+
+group = 'ru.itis.khairullovruslan'
+version = '0.0.1-SNAPSHOT'
+
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+}
+publishing {
+    publications {
+        maven(MavenPublication) {
+            groupId = 'ru.itis.khairullovruslan'
+            artifactId = 'service-discovery-starter'
+            version = '0.0.1-SNAPSHOT'
+            from components.java
+        }
+    }
+}

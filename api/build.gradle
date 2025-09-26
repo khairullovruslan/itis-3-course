@@ -1,0 +1,17 @@
+import org.gradle.api.publish.maven.MavenPublication
+
+plugins {
+    id 'maven-publish'
+
+}
+
+publishing {
+    publications {
+        maven(MavenPublication) {
+            groupId = 'ru.itis.khairullovruslan'
+            artifactId = 'service-discovery-api'
+            version = '0.0.1-SNAPSHOT'
+            from components.java
+        }
+    }
+}
