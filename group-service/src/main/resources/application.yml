@@ -1,0 +1,10 @@
+discovery:
+  enabled: true
+  server:
+    host: localhost
+    port: 8500
+  service:
+    name: group-service
+    port: 8082
+server:
+  port: 8082
