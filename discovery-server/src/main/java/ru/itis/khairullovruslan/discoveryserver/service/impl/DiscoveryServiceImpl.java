@@ -1,98 +1,129 @@
 package ru.itis.khairullovruslan.discoveryserver.service.impl;
 
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
+import ru.itis.khairullovruslan.discoveryserver.entity.Instance;
+import ru.itis.khairullovruslan.discoveryserver.entity.ServiceCounter;
+import ru.itis.khairullovruslan.discoveryserver.entity.Services;
 import ru.itis.khairullovruslan.discoveryserver.exception.ServiceNotFoundException;
+import ru.itis.khairullovruslan.discoveryserver.repository.InstanceRepository;
+import ru.itis.khairullovruslan.discoveryserver.repository.ServiceCounterRepository;
+import ru.itis.khairullovruslan.discoveryserver.repository.ServicesRepository;
 import ru.itis.khairullovruslan.discoveryserver.service.DiscoveryService;
 import ru.itis.khairullovruslan.dto.request.ServiceRegisterRequest;
 import ru.itis.khairullovruslan.dto.response.ServiceInfoResponse;
 import ru.itis.khairullovruslan.dto.response.ServiceRegisterResponse;
 
 import java.time.Duration;
-import java.util.LinkedList;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.Optional;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class DiscoveryServiceImpl implements DiscoveryService {
     private final WebClient webClient;
-    private final static ConcurrentHashMap<String, Queue<String>> services = new ConcurrentHashMap<>();
-    private static final Logger log = LoggerFactory.getLogger(DiscoveryServiceImpl.class);
+    private final ServicesRepository servicesRepository;
+    private final ServiceCounterRepository serviceCounterRepository;
+    private final InstanceRepository instanceRepository;
 
     @Override
+    @Transactional
     public ServiceRegisterResponse register(ServiceRegisterRequest request, String host) {
-        String address = "%s:%s".formatted(host, request.port());
+        Optional<Services> optionalService = servicesRepository.findByNameWithInstances(request.serviceName());
 
-        Queue<String> instances = services.computeIfAbsent(request.serviceName(), k -> new ConcurrentLinkedQueue<>());
-        synchronized (instances){
-            if (!instances.contains(address)) {
-                instances.add(address);
-                log.info("register : {}", request.serviceName());
-            } else {
-                log.info("service instance - {} already registered: {}", request.serviceName(), address);
-            }
-            log.info("now {}", services);
-            return ServiceRegisterResponse
-                    .builder()
-                    .status("registered")
-                    .build();
+        Services service;
+        if (optionalService.isEmpty()) {
+            service = new Services();
+            service.setName(request.serviceName());
+
+            ServiceCounter serviceCounter = new ServiceCounter();
+            service.setServiceCounter(serviceCounter);
+            serviceCounter.setService(service);
+
+        } else {
+            service = optionalService.get();
         }
+
+        Instance instance = new Instance();
+        instance.setHost(host);
+        instance.setPort(request.port());
+        instance.setService(service);
+        service.getInstances().add(instance);
+
+        servicesRepository.save(service);
+        return ServiceRegisterResponse
+                .builder()
+                .status("registered")
+                .build();
+
 
     }
 
     @Override
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public ServiceInfoResponse discover(String serviceName) {
-        if (!services.containsKey(serviceName)) {
+        Optional<Services> optionalService = servicesRepository.findByNameWithInstances(serviceName);
+
+        if (optionalService.isEmpty()) {
             throw new ServiceNotFoundException(serviceName);
         }
 
-        Queue<String> instances = services.get(serviceName);
-        synchronized (instances) {
-            String service = instances.poll();
-            if (service == null) {
-                throw new ServiceNotFoundException(serviceName);
-            }
-            instances.offer(service);
-            String[] data = service.split(":");
-            log.info("discover : {}", serviceName);
-            log.info("now {}", services);
-            return ServiceInfoResponse
-                    .builder()
-                        .host(data[0])
-                        .port(Integer.parseInt(data[1]))
-                    .build();
+        Services service = optionalService.get();
+        List<Instance> instances = service.getInstances();
+        if (instances.isEmpty()) {
+            throw new ServiceNotFoundException(serviceName);
         }
+
+        ServiceCounter serviceCounter = service.getServiceCounter();
+        int currentIndex = serviceCounter.getCurrentIndex();
+
+        if (currentIndex >= instances.size()) {
+            currentIndex = 0;
+        }
+
+        Instance instance = instances.get(currentIndex);
+        int nextIndex = (currentIndex + 1) % instances.size();
+
+        serviceCounter.setCurrentIndex(nextIndex);
+        serviceCounterRepository.save(serviceCounter);
+
+        return ServiceInfoResponse.builder()
+                .host(instance.getHost())
+                .port(instance.getPort())
+                .build();
+
     }
 
     @Override
     public void checkHealth() {
-        for (String serviceName : new LinkedList<>(services.keySet())) {
-            Queue<String> instances = services.get(serviceName);
-            if (instances == null || instances.isEmpty()) continue;
+        List<Services> services = servicesRepository.findAllWithInstances();
+        for (Services service : services) {
+            List<Instance> instances = service.getInstances();
+            List<Instance> instancesToRemove = new ArrayList<>();
 
-            synchronized (instances) {
-                int initialSize = instances.size();
-                Queue<String> healthyInstances = new ConcurrentLinkedQueue<>();
 
-                for (int i = 0; i < initialSize; i++) {
-                    String instance = instances.poll();
-                    if (isInstanceHealthy(instance)) {
-                        healthyInstances.offer(instance);
-                    } else {
-                        log.warn("removing unhealthy instance - {}", instance);
-                    }
+            for (Instance instance : instances) {
+                if (!isInstanceHealthy("%s:%s".formatted(instance.getHost(), instance.getPort()))) {
+                    log.warn("removing unhealthy instance - {}:{}", instance.getHost(), instance.getPort());
+                    instancesToRemove.add(instance);
+
                 }
-                services.put(serviceName, healthyInstances);
+            }
+            if (!instancesToRemove.isEmpty()) {
+                instanceRepository.deleteAll(instancesToRemove);
             }
         }
+
     }
+
     private boolean isInstanceHealthy(String address) {
         try {
             String url = "http://%s/actuator/health".formatted(address);
@@ -108,4 +139,6 @@ public class DiscoveryServiceImpl implements DiscoveryService {
             return false;
         }
     }
+
+
 }
