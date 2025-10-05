@@ -1,0 +1,12 @@
+databaseChangeLog:
+  - include:
+      file: DDL/2025-10-05-create_counter.sql
+      relativeToChangelogFile: true
+
+  - include:
+      file: DDL/2025-10-05-create_instances.sql
+      relativeToChangelogFile: true
+  - include:
+      file: DDL/2025-10-05-create_services.sql
+      relativeToChangelogFile: true
+
